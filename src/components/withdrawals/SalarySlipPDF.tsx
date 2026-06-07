@@ -1,16 +1,32 @@
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Label } from "@/components/ui/label";
 import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { CalendarIcon, FileText, Download } from "lucide-react";
-import { format, startOfMonth, endOfMonth } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { endOfMonth, format, startOfMonth } from "date-fns";
+import { id as localeId } from "date-fns/locale";
+import { CalendarIcon, Download, FileText } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 
 interface Barber {
   id: string;
@@ -63,16 +79,18 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
     setIsLoading(true);
     const start = startOfMonth(selectedMonth);
     const end = endOfMonth(selectedMonth);
-    const barber = barbers.find(b => b.id === selectedBarber);
+    const barber = barbers.find((b) => b.id === selectedBarber);
 
     try {
       // Get transaction items for this barber in the period
       const { data: transactionItems, error: txError } = await supabase
         .from("transaction_items")
-        .select(`
+        .select(
+          `
           *,
           transactions!inner(created_at)
-        `)
+        `,
+        )
         .eq("barber_id", selectedBarber)
         .gte("transactions.created_at", start.toISOString())
         .lte("transactions.created_at", end.toISOString());
@@ -96,35 +114,38 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
       let serviceCommission = 0;
       let productCommission = 0;
 
-      const transactions = transactionItems?.map(item => {
-        const commission = Number(item.commission_amount) || 0;
-        const amount = Number(item.subtotal) || 0;
+      const transactions =
+        transactionItems?.map((item) => {
+          const commission = Number(item.commission_amount) || 0;
+          const amount = Number(item.subtotal) || 0;
 
-        if (item.item_type === "service") {
-          totalServiceRevenue += amount;
-          serviceCommission += commission;
-        } else {
-          totalProductRevenue += amount;
-          productCommission += commission;
-        }
+          if (item.item_type === "service") {
+            totalServiceRevenue += amount;
+            serviceCommission += commission;
+          } else {
+            totalProductRevenue += amount;
+            productCommission += commission;
+          }
 
-        return {
-          date: format(new Date(item.transactions.created_at), "dd/MM/yyyy"),
-          item: item.item_name,
-          type: item.item_type === "service" ? "Layanan" : "Produk",
-          amount,
-          commission,
-        };
-      }) || [];
+          return {
+            date: format(new Date(item.transactions.created_at), "dd/MM/yyyy"),
+            item: item.item_name,
+            type: item.item_type === "service" ? "Layanan" : "Produk",
+            amount,
+            commission,
+          };
+        }) || [];
 
       const totalCommission = serviceCommission + productCommission;
-      const totalWithdrawn = withdrawalsData?.reduce((sum, w) => sum + Number(w.amount), 0) || 0;
+      const totalWithdrawn =
+        withdrawalsData?.reduce((sum, w) => sum + Number(w.amount), 0) || 0;
 
-      const withdrawals = withdrawalsData?.map(w => ({
-        date: format(new Date(w.created_at), "dd/MM/yyyy"),
-        amount: Number(w.amount),
-        method: w.payment_method === "cash" ? "Cash" : "Transfer",
-      })) || [];
+      const withdrawals =
+        withdrawalsData?.map((w) => ({
+          date: format(new Date(w.created_at), "dd/MM/yyyy"),
+          amount: Number(w.amount),
+          method: w.payment_method === "cash" ? "Cash" : "Transfer",
+        })) || [];
 
       setSlipData({
         barberName: barber?.name || "",
@@ -243,7 +264,9 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
           </table>
         </div>
 
-        ${slipData.transactions.length > 0 ? `
+        ${
+          slipData.transactions.length > 0
+            ? `
         <div class="section">
           <div class="section-title">Detail Transaksi</div>
           <table>
@@ -257,7 +280,9 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
               </tr>
             </thead>
             <tbody>
-              ${slipData.transactions.map(t => `
+              ${slipData.transactions
+                .map(
+                  (t) => `
                 <tr>
                   <td>${t.date}</td>
                   <td>${t.item}</td>
@@ -265,13 +290,19 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
                   <td class="text-right">${formatCurrency(t.amount)}</td>
                   <td class="text-right">${formatCurrency(t.commission)}</td>
                 </tr>
-              `).join("")}
+              `,
+                )
+                .join("")}
             </tbody>
           </table>
         </div>
-        ` : ""}
+        `
+            : ""
+        }
 
-        ${slipData.withdrawals.length > 0 ? `
+        ${
+          slipData.withdrawals.length > 0
+            ? `
         <div class="section">
           <div class="section-title">Riwayat Penarikan</div>
           <table>
@@ -283,17 +314,23 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
               </tr>
             </thead>
             <tbody>
-              ${slipData.withdrawals.map(w => `
+              ${slipData.withdrawals
+                .map(
+                  (w) => `
                 <tr>
                   <td>${w.date}</td>
                   <td>${w.method}</td>
                   <td class="text-right">${formatCurrency(w.amount)}</td>
                 </tr>
-              `).join("")}
+              `,
+                )
+                .join("")}
             </tbody>
           </table>
         </div>
-        ` : ""}
+        `
+            : ""
+        }
 
         <div class="footer">
           <p>Dokumen ini dicetak secara otomatis oleh sistem</p>
@@ -310,10 +347,10 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        {/* <Button variant="outline">
+        <Button variant="outline">
           <FileText className="h-4 w-4 mr-2" />
           Slip Gaji
-        </Button> */}
+        </Button>
       </DialogTrigger>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -341,7 +378,10 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
               <Label>Periode Bulan</Label>
               <Popover>
                 <PopoverTrigger asChild>
-                  <Button variant="outline" className="w-full justify-start text-left font-normal">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start text-left font-normal"
+                  >
                     <CalendarIcon className="mr-2 h-4 w-4" />
                     {format(selectedMonth, "MMMM yyyy", { locale: localeId })}
                   </Button>
@@ -359,7 +399,10 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
             </div>
           </div>
 
-          <Button onClick={generateSlip} disabled={isLoading || !selectedBarber}>
+          <Button
+            onClick={generateSlip}
+            disabled={isLoading || !selectedBarber}
+          >
             {isLoading ? "Memuat..." : "Generate Slip"}
           </Button>
 
@@ -368,23 +411,31 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
               {/* Slip Preview */}
               <div className="text-center border-b pb-4">
                 <h2 className="text-xl font-bold">SLIP GAJI BARBER</h2>
-                <p className="text-muted-foreground">Periode: {slipData.period}</p>
+                <p className="text-muted-foreground">
+                  Periode: {slipData.period}
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div>
                   <span className="text-muted-foreground">Nama Barber:</span>
-                  <span className="font-medium ml-2">{slipData.barberName}</span>
+                  <span className="font-medium ml-2">
+                    {slipData.barberName}
+                  </span>
                 </div>
                 <div className="text-right">
                   <span className="text-muted-foreground">Tanggal Cetak:</span>
-                  <span className="font-medium ml-2">{format(new Date(), "dd MMMM yyyy", { locale: localeId })}</span>
+                  <span className="font-medium ml-2">
+                    {format(new Date(), "dd MMMM yyyy", { locale: localeId })}
+                  </span>
                 </div>
               </div>
 
               <div className="grid md:grid-cols-2 gap-6">
                 <div className="space-y-2">
-                  <h3 className="font-semibold border-b pb-1">Ringkasan Pendapatan</h3>
+                  <h3 className="font-semibold border-b pb-1">
+                    Ringkasan Pendapatan
+                  </h3>
                   <div className="flex justify-between text-sm">
                     <span>Pendapatan Layanan</span>
                     <span>{formatCurrency(slipData.totalServiceRevenue)}</span>
@@ -395,12 +446,19 @@ export function SalarySlipPDF({ barbers }: SalarySlipPDFProps) {
                   </div>
                   <div className="flex justify-between font-medium border-t pt-1">
                     <span>Total</span>
-                    <span>{formatCurrency(slipData.totalServiceRevenue + slipData.totalProductRevenue)}</span>
+                    <span>
+                      {formatCurrency(
+                        slipData.totalServiceRevenue +
+                          slipData.totalProductRevenue,
+                      )}
+                    </span>
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <h3 className="font-semibold border-b pb-1">Ringkasan Komisi</h3>
+                  <h3 className="font-semibold border-b pb-1">
+                    Ringkasan Komisi
+                  </h3>
                   <div className="flex justify-between text-sm">
                     <span>Komisi Layanan</span>
                     <span>{formatCurrency(slipData.serviceCommission)}</span>

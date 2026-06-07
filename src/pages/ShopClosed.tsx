@@ -1,20 +1,26 @@
-import { useShopStatus } from '@/hooks/useShopStatus';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Store, Power, Loader2 } from 'lucide-react';
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { useShopStatus } from "@/hooks/useShopStatus";
+import { Loader2, Power, Store } from "lucide-react";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 export default function ShopClosed() {
   const { openShop } = useShopStatus();
-  const [isOpening, setIsOpening] = useState(false);
+  const [isOpening, setIsOpening] = useState(true);
   const navigate = useNavigate();
 
   const handleOpen = async () => {
     setIsOpening(true);
     await openShop();
     setIsOpening(false);
-    navigate('/transaction');
+    navigate("/transaction");
   };
 
   return (
@@ -26,14 +32,15 @@ export default function ShopClosed() {
           </div>
           <CardTitle className="text-2xl">Toko Sedang Tutup</CardTitle>
           <CardDescription className="text-base">
-            Space Style Barbershop saat ini sedang tutup. Silakan buka toko terlebih dahulu untuk mulai melayani pelanggan.
+            Space Style Barbershop saat ini sedang tutup. Silakan buka toko
+            terlebih dahulu untuk mulai melayani pelanggan.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Button 
-            onClick={handleOpen} 
+          <Button
+            onClick={handleOpen}
             disabled={isOpening}
-            size="lg" 
+            size="lg"
             className="w-full gap-2"
           >
             {isOpening ? (

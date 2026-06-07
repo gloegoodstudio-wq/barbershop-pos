@@ -1,14 +1,26 @@
-import { useEffect, useState, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { toast } from 'sonner';
-import { Plus, Pencil, Trash2, User, Search, Upload, X } from 'lucide-react';
-import { barberSchema, validateForm } from '@/lib/validations';
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { supabase } from "@/integrations/supabase/client";
+import { barberSchema, validateForm } from "@/lib/validations";
+import { Pencil, Plus, Search, Trash2, Upload, User, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 interface Barber {
   id: string;
@@ -18,11 +30,12 @@ interface Barber {
   commission_service: number;
   commission_product: number;
   is_active: boolean;
+  deleted_at?: string | null;
 }
 
 export default function Barbers() {
   const [barbers, setBarbers] = useState<Barber[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingBarber, setEditingBarber] = useState<Barber | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -31,10 +44,10 @@ export default function Barbers() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [formData, setFormData] = useState({
-    name: '',
-    specialization: '',
+    name: "",
+    specialization: "",
     commission_service: 0,
-    commission_product: 0
+    commission_product: 0,
   });
 
   useEffect(() => {
@@ -43,23 +56,25 @@ export default function Barbers() {
 
   const fetchBarbers = async () => {
     const { data } = await supabase
-      .from('barbers')
-      .select('*')
-      .order('name');
-    
+      .from("barbers")
+      .select(
+        "id,name,photo_url,specialization,commission_service,commission_product,is_active",
+      )
+      .is("deleted_at", null)
+      .order("name");
     if (data) setBarbers(data);
   };
 
-  const filteredBarbers = barbers.filter(b => 
-    b.name.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredBarbers = barbers.filter((b) =>
+    b.name.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
   const resetForm = () => {
     setFormData({
-      name: '',
-      specialization: '',
-      commission_service: 40,
-      commission_product: 10
+      name: "",
+      specialization: "",
+      commission_service: 0,
+      commission_product: 0,
     });
     setEditingBarber(null);
     setImageFile(null);
@@ -71,9 +86,9 @@ export default function Barbers() {
       setEditingBarber(barber);
       setFormData({
         name: barber.name,
-        specialization: barber.specialization || '',
+        specialization: barber.specialization || "",
         commission_service: barber.commission_service,
-        commission_product: barber.commission_product
+        commission_product: barber.commission_product,
       });
       setImagePreview(barber.photo_url);
     } else {
@@ -86,7 +101,7 @@ export default function Barbers() {
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
-        toast.error('Ukuran file maksimal 2MB');
+        toast.error("Ukuran file maksimal 2MB");
         return;
       }
       setImageFile(file);
@@ -100,22 +115,22 @@ export default function Barbers() {
 
   const uploadImage = async (barberId: string): Promise<string | null> => {
     if (!imageFile) return editingBarber?.photo_url || null;
-    
-    const fileExt = imageFile.name.split('.').pop();
+
+    const fileExt = imageFile.name.split(".").pop();
     const fileName = `${barberId}.${fileExt}`;
     const filePath = fileName;
 
     const { error: uploadError } = await supabase.storage
-      .from('barber-photos')
+      .from("barber-photos")
       .upload(filePath, imageFile, { upsert: true });
 
     if (uploadError) {
-      console.error('Upload error:', uploadError);
+      console.error("Upload error:", uploadError);
       return null;
     }
 
     const { data } = supabase.storage
-      .from('barber-photos')
+      .from("barber-photos")
       .getPublicUrl(filePath);
 
     return data.publicUrl;
@@ -123,14 +138,16 @@ export default function Barbers() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     const validation = validateForm(barberSchema, formData);
     if (!validation.success) {
       toast.error((validation as { success: false; error: string }).error);
       return;
     }
-    
-    const validatedData = (validation as { success: true; data: typeof formData }).data;
+
+    const validatedData = (
+      validation as { success: true; data: typeof formData }
+    ).data;
     setIsLoading(true);
 
     try {
@@ -141,26 +158,26 @@ export default function Barbers() {
         }
 
         const { error } = await supabase
-          .from('barbers')
+          .from("barbers")
           .update({
             name: validatedData.name,
             photo_url: photoUrl,
             specialization: validatedData.specialization || null,
             commission_service: validatedData.commission_service,
-            commission_product: validatedData.commission_product
+            commission_product: validatedData.commission_product,
           })
-          .eq('id', editingBarber.id);
+          .eq("id", editingBarber.id);
 
         if (error) throw error;
-        toast.success('Barber berhasil diupdate');
+        toast.success("Barber berhasil diupdate");
       } else {
         const { data: newBarber, error } = await supabase
-          .from('barbers')
+          .from("barbers")
           .insert({
             name: validatedData.name,
             specialization: validatedData.specialization || null,
             commission_service: validatedData.commission_service,
-            commission_product: validatedData.commission_product
+            commission_product: validatedData.commission_product,
           })
           .select()
           .single();
@@ -171,13 +188,13 @@ export default function Barbers() {
           const photoUrl = await uploadImage(newBarber.id);
           if (photoUrl) {
             await supabase
-              .from('barbers')
+              .from("barbers")
               .update({ photo_url: photoUrl })
-              .eq('id', newBarber.id);
+              .eq("id", newBarber.id);
           }
         }
 
-        toast.success('Barber berhasil ditambahkan');
+        toast.success("Barber berhasil ditambahkan");
       }
 
       setDialogOpen(false);
@@ -190,27 +207,43 @@ export default function Barbers() {
     }
   };
 
+  // const handleDelete = async (id: string) => {
+  //   if (!confirm('Yakin ingin menghapus barber ini?')) return;
+
+  //   const { error } = await supabase
+  //     .from('barbers')
+  //     .delete()
+  //     .eq('id', id);
+
+  //   if (error) {
+  //     toast.error(error.message);
+  //   } else {
+  //     toast.success('Barber berhasil dihapus');
+  //     fetchBarbers();
+  //   }
+  // };
+
   const handleDelete = async (id: string) => {
-    if (!confirm('Yakin ingin menghapus barber ini?')) return;
-
+    if (!confirm("Yakin ingin menghapus barber ini?")) return;
     const { error } = await supabase
-      .from('barbers')
-      .delete()
-      .eq('id', id);
-
+      .from("barbers")
+      .update({
+        deleted_at: new Date().toISOString(),
+      })
+      .eq("id", id);
     if (error) {
       toast.error(error.message);
     } else {
-      toast.success('Barber berhasil dihapus');
+      toast.success("Barber berhasil dihapus");
       fetchBarbers();
     }
   };
 
   const toggleActive = async (barber: Barber) => {
     const { error } = await supabase
-      .from('barbers')
+      .from("barbers")
       .update({ is_active: !barber.is_active })
-      .eq('id', barber.id);
+      .eq("id", barber.id);
 
     if (!error) fetchBarbers();
   };
@@ -256,39 +289,52 @@ export default function Barbers() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredBarbers.map(barber => (
+              {filteredBarbers.map((barber) => (
                 <TableRow key={barber.id}>
                   <TableCell>
                     <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center overflow-hidden">
                       {barber.photo_url ? (
-                        <img src={barber.photo_url} alt={barber.name} className="w-full h-full object-cover" />
+                        <img
+                          src={barber.photo_url}
+                          alt={barber.name}
+                          className="w-full h-full object-cover"
+                        />
                       ) : (
                         <User className="h-5 w-5 text-muted-foreground" />
                       )}
                     </div>
                   </TableCell>
                   <TableCell className="font-medium">{barber.name}</TableCell>
-                  <TableCell>{barber.specialization || '-'}</TableCell>
+                  <TableCell>{barber.specialization || "-"}</TableCell>
                   {/* <TableCell>{barber.commission_service}%</TableCell>
                   <TableCell>{barber.commission_product}%</TableCell> */}
                   <TableCell>
                     <button
                       onClick={() => toggleActive(barber)}
                       className={`px-2 py-1 rounded-full text-xs font-medium ${
-                        barber.is_active 
-                          ? 'bg-green-500/10 text-green-600' 
-                          : 'bg-muted text-muted-foreground'
+                        barber.is_active
+                          ? "bg-green-500/10 text-green-600"
+                          : "bg-muted text-muted-foreground"
                       }`}
                     >
-                      {barber.is_active ? 'Aktif' : 'Nonaktif'}
+                      {barber.is_active ? "Aktif" : "Nonaktif"}
                     </button>
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
-                      <Button size="icon" variant="ghost" onClick={() => handleOpenDialog(barber)}>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => handleOpenDialog(barber)}
+                      >
                         <Pencil className="h-4 w-4" />
                       </Button>
-                      <Button size="icon" variant="ghost" className="text-destructive" onClick={() => handleDelete(barber.id)}>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="text-destructive"
+                        onClick={() => handleDelete(barber.id)}
+                      >
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>
@@ -297,8 +343,13 @@ export default function Barbers() {
               ))}
               {filteredBarbers.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                    {searchQuery ? 'Tidak ada barber ditemukan' : 'Belum ada data barber'}
+                  <TableCell
+                    colSpan={7}
+                    className="text-center py-8 text-muted-foreground"
+                  >
+                    {searchQuery
+                      ? "Tidak ada barber ditemukan"
+                      : "Belum ada data barber"}
                   </TableCell>
                 </TableRow>
               )}
@@ -311,7 +362,9 @@ export default function Barbers() {
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editingBarber ? 'Edit Barber' : 'Tambah Barber'}</DialogTitle>
+            <DialogTitle>
+              {editingBarber ? "Edit Barber" : "Tambah Barber"}
+            </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Photo Upload */}
@@ -320,9 +373,9 @@ export default function Barbers() {
               <div className="flex items-center gap-4">
                 {imagePreview ? (
                   <div className="relative">
-                    <img 
-                      src={imagePreview} 
-                      alt="Preview" 
+                    <img
+                      src={imagePreview}
+                      alt="Preview"
                       className="w-20 h-20 rounded-full object-cover"
                     />
                     <button
@@ -337,12 +390,14 @@ export default function Barbers() {
                     </button>
                   </div>
                 ) : (
-                  <div 
+                  <div
                     onClick={() => fileInputRef.current?.click()}
                     className="w-20 h-20 rounded-full border-2 border-dashed border-muted-foreground/30 flex flex-col items-center justify-center cursor-pointer hover:border-primary transition-colors"
                   >
                     <Upload className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-xs text-muted-foreground mt-1">Upload</span>
+                    <span className="text-xs text-muted-foreground mt-1">
+                      Upload
+                    </span>
                   </div>
                 )}
                 <input
@@ -364,7 +419,9 @@ export default function Barbers() {
               <Input
                 id="name"
                 value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, name: e.target.value })
+                }
                 required
               />
             </div>
@@ -373,7 +430,9 @@ export default function Barbers() {
               <Input
                 id="specialization"
                 value={formData.specialization}
-                onChange={(e) => setFormData({ ...formData, specialization: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, specialization: e.target.value })
+                }
               />
             </div>
             <div className=" grid-cols-2 gap-4 hidden">
@@ -385,7 +444,12 @@ export default function Barbers() {
                   min="0"
                   max="100"
                   value={formData.commission_service}
-                  onChange={(e) => setFormData({ ...formData, commission_service: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      commission_service: Number(e.target.value),
+                    })
+                  }
                 />
               </div>
               <div className="space-y-2">
@@ -396,16 +460,25 @@ export default function Barbers() {
                   min="0"
                   max="100"
                   value={formData.commission_product}
-                  onChange={(e) => setFormData({ ...formData, commission_product: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      commission_product: Number(e.target.value),
+                    })
+                  }
                 />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-4">
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDialogOpen(false)}
+              >
                 Batal
               </Button>
               <Button type="submit" disabled={isLoading}>
-                {isLoading ? 'Menyimpan...' : 'Simpan'}
+                {isLoading ? "Menyimpan..." : "Simpan"}
               </Button>
             </div>
           </form>

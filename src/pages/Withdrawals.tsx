@@ -49,7 +49,7 @@ export default function Withdrawals() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("barbers")
-        .select("*")
+        .select("id, name, deleted_at")
         .eq("is_active", true)
         .order("name");
       if (error) throw error;
@@ -57,22 +57,34 @@ export default function Withdrawals() {
     },
   });
 
-  const { data: withdrawals, isLoading } = useQuery({
-    queryKey: ["withdrawals"],
+  const PAGE_SIZE = 5;
+  const [page, setPage] = useState(0);
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ["withdrawals", page],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const from = page * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
+
+      const { data, error, count } = await supabase
         .from("barber_withdrawals")
         .select(
           `
-          *,
-          barbers (name)
-        `
+        amount,barber_id,created_at,payment_method,notes,id,
+        barbers (name)
+        `,
+          { count: "exact" },
         )
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .range(from, to);
+
       if (error) throw error;
-      return data;
+
+      return { data, count };
     },
   });
+
+  const withdrawals = data?.data ?? [];
+  const totalPages = Math.ceil((data?.count ?? 0) / PAGE_SIZE);
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -85,10 +97,7 @@ export default function Withdrawals() {
       });
       if (error) throw error;
 
-      // Get barber name for email notification
       const barber = barbers?.find((b) => b.id === barberId);
-
-      // Send email notification
       sendEmailNotification("withdrawal", {
         barberName: barber?.name || "Unknown",
         amount,
@@ -140,49 +149,23 @@ export default function Withdrawals() {
     createMutation.mutate();
   };
 
-  const totalWithdrawals =
-    withdrawals?.reduce((sum, w) => sum + Number(w.amount), 0) || 0;
-
-  // Calculate pending commissions per barber
-  const { data: pendingCommissions } = useQuery({
-    queryKey: ["pending-commissions"],
+  const { data: allWithdrawals } = useQuery({
+    queryKey: ["withdrawals-summary"],
     queryFn: async () => {
-      const { data: transactionItems, error } = await supabase
-        .from("transaction_items")
-        .select(
-          `
-          barber_id,
-          commission_amount,
-          barbers (name)
-        `
-        )
-        .not("barber_id", "is", null);
+      const { data, error } = await supabase
+        .from("barber_withdrawals")
+        .select("amount, barber_id");
+
       if (error) throw error;
-
-      // Group by barber and sum commissions
-      const commissionsByBarber = transactionItems.reduce(
-        (acc: Record<string, { name: string; total: number }>, item) => {
-          if (item.barber_id) {
-            if (!acc[item.barber_id]) {
-              acc[item.barber_id] = {
-                name: item.barbers?.name || "Unknown",
-                total: 0,
-              };
-            }
-            acc[item.barber_id].total += Number(item.commission_amount) || 0;
-          }
-          return acc;
-        },
-        {}
-      );
-
-      return commissionsByBarber;
+      return data;
     },
   });
 
-  // Calculate withdrawals per barber
+  const totalWithdrawals =
+    allWithdrawals?.reduce((sum, w) => sum + Number(w.amount), 0) || 0;
+
   const withdrawalsByBarber =
-    withdrawals?.reduce((acc: Record<string, number>, w) => {
+    allWithdrawals?.reduce((acc, w) => {
       if (w.barber_id) {
         acc[w.barber_id] = (acc[w.barber_id] || 0) + Number(w.amount);
       }
@@ -211,19 +194,22 @@ export default function Withdrawals() {
               <DialogHeader>
                 <DialogTitle>Catat Penarikan Barber</DialogTitle>
               </DialogHeader>
+              min-h-screen flex items-center justify-center bg-background
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="barber">Barber</Label>
+                  <Label htmlFor="barber">Barber </Label>
                   <Select value={barberId} onValueChange={setBarberId}>
                     <SelectTrigger>
                       <SelectValue placeholder="Pilih barber" />
                     </SelectTrigger>
                     <SelectContent>
-                      {barbers?.map((barber) => (
-                        <SelectItem key={barber.id} value={barber.id}>
-                          {barber.name}
-                        </SelectItem>
-                      ))}
+                      {barbers
+                        ?.filter((barber) => barber.deleted_at === null)
+                        .map((barber) => (
+                          <SelectItem key={barber.id} value={barber.id}>
+                            {barber.name}
+                          </SelectItem>
+                        ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -273,7 +259,6 @@ export default function Withdrawals() {
         </div>
       </div>
 
-      {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {barbers?.map((barber) => {
           const totalWithdrawn = withdrawalsByBarber[barber.id] || 0;
@@ -342,7 +327,7 @@ export default function Withdrawals() {
                     {format(
                       new Date(withdrawal.created_at),
                       "dd MMM yyyy HH:mm",
-                      { locale: localeId }
+                      { locale: localeId },
                     )}
                   </TableCell>
                   <TableCell className="font-medium">
@@ -382,6 +367,42 @@ export default function Withdrawals() {
               ))
             )}
           </TableBody>
+          <TableRow>
+            <TableCell colSpan={isOwner ? 6 : 5} className="py-4">
+              <div className="flex items-center justify-between">
+                <div className="text-sm text-muted-foreground">
+                  Page{" "}
+                  <span className="font-medium text-foreground">
+                    {page + 1}
+                  </span>{" "}
+                  of{" "}
+                  <span className="font-medium text-foreground">
+                    {totalPages}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page === 0 || isFetching}
+                    onClick={() => setPage((p) => p - 1)}
+                  >
+                    Prev
+                  </Button>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page + 1 >= totalPages || isFetching}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            </TableCell>
+          </TableRow>
         </Table>
       </div>
     </div>

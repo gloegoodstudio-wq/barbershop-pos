@@ -49,7 +49,7 @@ export default function ItemsManagement() {
   const fetchItems = async () => {
     const { data } = await supabase
       .from('items')
-      .select('*')
+      .select('id,name,price,cost_price,stock,is_active,type,image_url')
       .order('name');
     
     if (data) {
@@ -247,7 +247,6 @@ export default function ItemsManagement() {
         <p className="text-muted-foreground">Kelola layanan dan produk barbershop</p>
       </div>
 
-      {/* Top Items Charts */}
       <div className="grid gap-6 md:grid-cols-2">
         <TopItemsChart type="service" />
         <TopItemsChart type="product" />

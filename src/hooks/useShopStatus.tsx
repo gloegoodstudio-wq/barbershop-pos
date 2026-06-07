@@ -1,290 +1,322 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { useAuth } from './useAuth';
-import { toast } from 'sonner';
-import { sendEmailNotification } from './useEmailSettings';
+import { supabase } from "@/integrations/supabase/client";
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { toast } from "sonner";
+import { useAuth } from "./useAuth";
+import { sendEmailNotification } from "./useEmailSettings";
 
 interface ShopStatusContextType {
   isOpen: boolean;
   isLoading: boolean;
   openShop: () => Promise<void>;
   closeShop: () => Promise<void>;
+  refreshStatus: () => Promise<void>;
+  lastUpdated: Date | null;
 }
 
-const ShopStatusContext = createContext<ShopStatusContextType | undefined>(undefined);
+const ShopStatusContext = createContext<ShopStatusContextType | undefined>(
+  undefined,
+);
+
+const SHOP_STATUS_CACHE_KEY = "shop_status_cache";
+const CACHE_DURATION = 30 * 60 * 1000;
+
+interface CachedShopStatus {
+  isOpen: boolean;
+  timestamp: number;
+}
+
+const getCachedStatus = (): boolean | null => {
+  try {
+    const cached = localStorage.getItem(SHOP_STATUS_CACHE_KEY);
+    if (!cached) return null;
+
+    const cacheData: CachedShopStatus = JSON.parse(cached);
+    const now = Date.now();
+
+    if (now - cacheData.timestamp > CACHE_DURATION) {
+      localStorage.removeItem(SHOP_STATUS_CACHE_KEY);
+      return null;
+    }
+
+    return cacheData.isOpen;
+  } catch (error) {
+    console.error("Error reading shop status cache:", error);
+    localStorage.removeItem(SHOP_STATUS_CACHE_KEY);
+    return null;
+  }
+};
+
+const setCachedStatus = (isOpen: boolean) => {
+  try {
+    const cacheData: CachedShopStatus = {
+      isOpen,
+      timestamp: Date.now(),
+    };
+    localStorage.setItem(SHOP_STATUS_CACHE_KEY, JSON.stringify(cacheData));
+  } catch (error) {
+    console.error("Error setting shop status cache:", error);
+  }
+};
+
+const clearStatusCache = () => {
+  localStorage.removeItem(SHOP_STATUS_CACHE_KEY);
+};
 
 export function ShopStatusProvider({ children }: { children: ReactNode }) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const { user } = useAuth();
 
-  const fetchShopStatus = async () => {
-    const { data, error } = await supabase
-      .from('shop_status')
-      .select('is_open')
-      .limit(1)
-      .maybeSingle();
-    
-    if (data && !error) {
-      setIsOpen(data.is_open);
+  const isFetching = useRef(false);
+  const hasFetchedOnce = useRef(false);
+  const subscriptionRef = useRef<ReturnType<typeof supabase.channel> | null>(
+    null,
+  );
+  const mountedRef = useRef(true);
+
+  const fetchShopStatus = useCallback(async (forceRefresh: boolean = false) => {
+    if (!forceRefresh && isFetching.current) {
+      console.log("🚫 Already fetching shop status");
+      return;
     }
-    setIsLoading(false);
-  };
+
+    isFetching.current = true;
+
+    try {
+      if (!forceRefresh) {
+        const cached = getCachedStatus();
+        if (cached !== null) {
+          setIsOpen(cached);
+          setIsLoading(false);
+          isFetching.current = false;
+          hasFetchedOnce.current = true;
+          return;
+        }
+      }
+
+      const { data, error } = await supabase
+        .from("shop_status")
+        .select("is_open")
+        .limit(1)
+        .maybeSingle();
+
+      if (!mountedRef.current) {
+        console.log("⚠️ Component unmounted, skipping update");
+        return;
+      }
+
+      if (error) {
+        toast.error("Gagal memuat status toko");
+        setIsOpen(false);
+      } else if (data) {
+        setIsOpen(data.is_open);
+        setCachedStatus(data.is_open);
+        setLastUpdated(new Date());
+      } else {
+        setIsOpen(false);
+        setCachedStatus(false);
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        setIsOpen(false);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsLoading(false);
+        isFetching.current = false;
+        hasFetchedOnce.current = true;
+      }
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    await fetchShopStatus(true);
+  }, [fetchShopStatus]);
 
   useEffect(() => {
-    if (user) {
+    if (user && !hasFetchedOnce.current) {
       fetchShopStatus();
+    } else if (!user) {
+      setIsLoading(false);
+      setIsOpen(false);
+      clearStatusCache();
     }
-  }, [user]);
+  }, [user, fetchShopStatus]);
 
-  // Subscribe to realtime changes
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      return;
+    }
+
+    if (subscriptionRef.current) {
+      supabase.removeChannel(subscriptionRef.current);
+      subscriptionRef.current = null;
+    }
 
     const channel = supabase
-      .channel('shop-status-changes')
+      .channel("shop-status-changes-v2")
       .on(
-        'postgres_changes',
+        "postgres_changes",
         {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'shop_status'
+          event: "UPDATE",
+          schema: "public",
+          table: "shop_status",
         },
         (payload) => {
-          if (payload.new && 'is_open' in payload.new) {
-            setIsOpen(payload.new.is_open as boolean);
+          console.log("🔔 Realtime update received:", payload);
+          if (payload.new && "is_open" in payload.new) {
+            const newStatus = payload.new.is_open as boolean;
+            setIsOpen(newStatus);
+            setCachedStatus(newStatus);
+            setLastUpdated(new Date());
           }
-        }
+        },
       )
-      .subscribe();
+      .subscribe((status) => {
+        // console.log("Subscription status:", status);
+      });
+
+    subscriptionRef.current = channel;
 
     return () => {
-      supabase.removeChannel(channel);
+      if (subscriptionRef.current) {
+        supabase.removeChannel(subscriptionRef.current);
+        subscriptionRef.current = null;
+      }
     };
   }, [user]);
 
-  const getUserName = async (userId: string) => {
-    const { data } = await supabase
-      .from('profiles')
-      .select('full_name, email')
-      .eq('user_id', userId)
-      .maybeSingle();
-    
-    return data?.full_name || data?.email || 'Unknown';
-  };
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hasFetchedOnce.current = false;
+    };
+  }, []);
 
-  const openShop = async () => {
-    if (!user) return;
+  const openShop = useCallback(async () => {
+    if (!user) {
+      toast.error("User tidak ditemukan");
+      return;
+    }
+
+    const previousStatus = isOpen;
+    setIsOpen(true);
+    setCachedStatus(true);
 
     try {
-      const userName = await getUserName(user.id);
+      const userName = user.email || "Unknown";
+      const timestamp = new Date().toISOString();
 
       const { error: updateError } = await supabase
-        .from('shop_status')
+        .from("shop_status")
         .update({
           is_open: true,
-          opened_at: new Date().toISOString(),
+          opened_at: timestamp,
           opened_by: user.id,
-          updated_at: new Date().toISOString()
+          updated_at: timestamp,
         })
-        .neq('id', '00000000-0000-0000-0000-000000000000'); // Update all rows
+        .neq("id", "00000000-0000-0000-0000-000000000000");
 
-      if (updateError) throw updateError;
+      if (updateError) {
+        console.error("❌ Error updating shop status:", updateError);
+        throw updateError;
+      }
 
-      // Log the action
-      const { error: logError } = await supabase
-        .from('shop_open_logs')
+      supabase
+        .from("shop_open_logs")
         .insert({
-          action: 'open',
+          action: "open",
           user_id: user.id,
-          user_name: userName
+          user_name: userName,
+        })
+        .then(({ error: logError }) => {
+          if (logError) console.error("Error logging shop open:", logError);
         });
 
-      if (logError) console.error('Error logging shop open:', logError);
+      sendEmailNotification("shop_open", { userName }).catch((error) =>
+        console.error("Error sending email:", error),
+      );
 
-      // Send email notification
-      sendEmailNotification('shop_open', { userName });
-
-      setIsOpen(true);
-      toast.success('Toko berhasil dibuka!');
+      setLastUpdated(new Date());
+      toast.success("Toko berhasil dibuka!");
     } catch (error) {
-      console.error('Error opening shop:', error);
-      toast.error('Gagal membuka toko');
+      setIsOpen(previousStatus);
+      setCachedStatus(previousStatus);
+
+      toast.error("Gagal membuka toko");
     }
-  };
+  }, [user, isOpen]);
 
-  const getDailyReportData = async () => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayISO = today.toISOString();
+  const closeShop = useCallback(async () => {
+    if (!user) {
+      toast.error("User tidak ditemukan");
+      return;
+    }
 
-    // Get shop status for opened_at time
-    const { data: shopStatus } = await supabase
-      .from('shop_status')
-      .select('opened_at')
-      .limit(1)
-      .maybeSingle();
-
-    // Get today's transactions with items
-    const { data: transactions } = await supabase
-      .from('transactions')
-      .select(`
-        id,
-        total_amount,
-        payment_status,
-        created_at,
-        transaction_items (
-          item_type,
-          subtotal,
-          barber_id,
-          commission_amount
-        )
-      `)
-      .gte('created_at', todayISO)
-      .eq('payment_status', 'completed');
-
-    // Get today's expenses
-    const { data: expenses } = await supabase
-      .from('expenses')
-      .select('amount')
-      .gte('created_at', todayISO);
-
-    // Get today's withdrawals with barber info
-    const { data: withdrawals } = await supabase
-      .from('barber_withdrawals')
-      .select(`
-        amount,
-        payment_method,
-        barber_id,
-        barbers (name)
-      `)
-      .gte('created_at', todayISO);
-
-    // Get barbers for performance data
-    const { data: barbers } = await supabase
-      .from('barbers')
-      .select('id, name')
-      .eq('is_active', true);
-
-    // Calculate revenue breakdown
-    let serviceRevenue = 0;
-    let productRevenue = 0;
-    const totalRevenue = transactions?.reduce((sum, t) => sum + Number(t.total_amount), 0) || 0;
-    const totalTransactions = transactions?.length || 0;
-
-    // Calculate barber performance
-    const barberStats: Record<string, { transactionCount: number; totalRevenue: number; commission: number }> = {};
-    
-    transactions?.forEach(transaction => {
-      const items = transaction.transaction_items || [];
-      items.forEach((item: { item_type: string; subtotal: number; barber_id: string | null; commission_amount: number | null }) => {
-        if (item.item_type === 'service') {
-          serviceRevenue += Number(item.subtotal);
-        } else if (item.item_type === 'product') {
-          productRevenue += Number(item.subtotal);
-        }
-
-        if (item.barber_id) {
-          if (!barberStats[item.barber_id]) {
-            barberStats[item.barber_id] = { transactionCount: 0, totalRevenue: 0, commission: 0 };
-          }
-          barberStats[item.barber_id].transactionCount += 1;
-          barberStats[item.barber_id].totalRevenue += Number(item.subtotal);
-          barberStats[item.barber_id].commission += Number(item.commission_amount || 0);
-        }
-      });
-    });
-
-    // Build barber performance array
-    const barberPerformance = barbers?.map(barber => ({
-      name: barber.name,
-      transactionCount: barberStats[barber.id]?.transactionCount || 0,
-      totalRevenue: barberStats[barber.id]?.totalRevenue || 0,
-      commission: barberStats[barber.id]?.commission || 0,
-    })).filter(b => b.transactionCount > 0) || [];
-
-    // Build withdrawals array
-    const barberWithdrawals = withdrawals?.map(w => ({
-      barberName: (w.barbers as { name: string })?.name || 'Unknown',
-      amount: Number(w.amount),
-      paymentMethod: w.payment_method,
-    })) || [];
-
-    const totalExpenses = expenses?.reduce((sum, e) => sum + Number(e.amount), 0) || 0;
-
-    const formatTime = (dateStr: string | null) => {
-      if (!dateStr) return '-';
-      return new Date(dateStr).toLocaleString("id-ID", {
-        timeZone: "Asia/Jakarta",
-        hour: '2-digit',
-        minute: '2-digit',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-      });
-    };
-
-    return {
-      openedAt: formatTime(shopStatus?.opened_at || null),
-      closedAt: formatTime(new Date().toISOString()),
-      totalRevenue,
-      totalTransactions,
-      serviceRevenue,
-      productRevenue,
-      totalExpenses,
-      barberPerformance,
-      barberWithdrawals,
-    };
-  };
-
-  const closeShop = async () => {
-    if (!user) return;
+    const previousStatus = isOpen;
+    setIsOpen(false);
+    setCachedStatus(false);
 
     try {
-      const userName = await getUserName(user.id);
-
-      // Gather daily report data before closing
-      const reportData = await getDailyReportData();
+      const userName = user.email || "Unknown";
+      const timestamp = new Date().toISOString();
 
       const { error: updateError } = await supabase
-        .from('shop_status')
+        .from("shop_status")
         .update({
           is_open: false,
-          closed_at: new Date().toISOString(),
+          closed_at: timestamp,
           closed_by: user.id,
-          updated_at: new Date().toISOString()
+          updated_at: timestamp,
         })
-        .neq('id', '00000000-0000-0000-0000-000000000000'); // Update all rows
+        .neq("id", "00000000-0000-0000-0000-000000000000");
 
-      if (updateError) throw updateError;
+      if (updateError) {
+        throw updateError;
+      }
 
-      // Log the action
-      const { error: logError } = await supabase
-        .from('shop_open_logs')
+      supabase
+        .from("shop_open_logs")
         .insert({
-          action: 'close',
+          action: "close",
           user_id: user.id,
-          user_name: userName
+          user_name: userName,
+        })
+        .then(({ error: logError }) => {
+          if (logError) console.error("Error logging shop close:", logError);
         });
 
-      if (logError) console.error('Error logging shop close:', logError);
-
-      // Send daily report email (replaces shop_close notification)
-      sendEmailNotification('daily_report', { 
-        userName,
-        ...reportData
-      });
-
-      setIsOpen(false);
-      toast.success('Toko berhasil ditutup!');
+      setLastUpdated(new Date());
+      toast.success("Toko berhasil ditutup!");
     } catch (error) {
-      console.error('Error closing shop:', error);
-      toast.error('Gagal menutup toko');
+      setIsOpen(previousStatus);
+      setCachedStatus(previousStatus);
+
+      toast.error("Gagal menutup toko");
     }
-  };
+  }, [user, isOpen]);
 
   return (
-    <ShopStatusContext.Provider value={{ isOpen, isLoading, openShop, closeShop }}>
+    <ShopStatusContext.Provider
+      value={{
+        isOpen,
+        isLoading,
+        openShop,
+        closeShop,
+        refreshStatus,
+        lastUpdated,
+      }}
+    >
       {children}
     </ShopStatusContext.Provider>
   );
@@ -293,7 +325,7 @@ export function ShopStatusProvider({ children }: { children: ReactNode }) {
 export function useShopStatus() {
   const context = useContext(ShopStatusContext);
   if (context === undefined) {
-    throw new Error('useShopStatus must be used within a ShopStatusProvider');
+    throw new Error("useShopStatus must be used within a ShopStatusProvider");
   }
   return context;
 }
