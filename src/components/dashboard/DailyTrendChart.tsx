@@ -28,96 +28,110 @@ export default function DailyTrendChart() {
     fetchTrendData();
   }, [filterType, dateFrom, dateTo]);
 
-const fetchTrendData = async () => {
-  setIsLoading(true);
+  const fetchTrendData = async () => {
+    setIsLoading(true);
+    const trendData: TrendData[] = [];
 
-  let startDate: Date;
-  let endDate: Date = new Date();
-  let mode: "day" | "month" = "day";
+    if (filterType === 'daily') {
+      const days = eachDayOfInterval({
+        start: subDays(new Date(), 13),
+        end: new Date()
+      });
 
-  if (filterType === "daily") {
-    startDate = subDays(endDate, 13);
-    mode = "day";
-  } else if (filterType === "sixMonths") {
-    startDate = subMonths(endDate, 5);
-    mode = "month";
-  } else if (filterType === "monthly") {
-    startDate = subMonths(endDate, 11);
-    mode = "month";
-  } else {
-    startDate = new Date(dateFrom);
-    endDate = new Date(dateTo);
-    mode = "day";
-  }
+      for (const date of days) {
+        const start = startOfDay(date).toISOString();
+        const end = endOfDay(date).toISOString();
 
-  const { data: transactions } = await supabase
-    .from("transactions")
-    .select("created_at,total_amount")
-    .gte("created_at", startOfDay(startDate).toISOString())
-    .lte("created_at", endOfDay(endDate).toISOString())
-    .eq("payment_status", "completed");
+        const { data: transactions } = await supabase
+          .from('transactions')
+          .select('total_amount')
+          .gte('created_at', start)
+          .lte('created_at', end)
+          .eq('payment_status', 'completed');
 
-  // 🔥 GROUPING DI SINI (bukan di Supabase per tanggal)
-  const map: Record<string, TrendData> = {};
+        trendData.push({
+          date: format(date, 'yyyy-MM-dd'),
+          label: format(date, 'dd MMM', { locale: localeId }),
+          revenue: transactions?.reduce((sum, t) => sum + Number(t.total_amount), 0) || 0,
+          transactions: transactions?.length || 0
+        });
+      }
+    } else if (filterType === 'sixMonths') {
+      const months = eachMonthOfInterval({
+        start: subMonths(new Date(), 5),
+        end: new Date()
+      });
 
-  transactions?.forEach((t) => {
-    const dateObj = new Date(t.created_at);
+      for (const date of months) {
+        const start = startOfMonth(date).toISOString();
+        const end = endOfMonth(date).toISOString();
 
-    const key =
-      mode === "day"
-        ? format(dateObj, "yyyy-MM-dd")
-        : format(dateObj, "yyyy-MM");
+        const { data: transactions } = await supabase
+          .from('transactions')
+          .select('total_amount')
+          .gte('created_at', start)
+          .lte('created_at', end)
+          .eq('payment_status', 'completed');
 
-    if (!map[key]) {
-      map[key] = {
-        date: key,
-        label:
-          mode === "day"
-            ? format(dateObj, "dd MMM", { locale: localeId })
-            : format(dateObj, "MMM yy", { locale: localeId }),
-        revenue: 0,
-        transactions: 0,
-      };
+        trendData.push({
+          date: format(date, 'yyyy-MM'),
+          label: format(date, 'MMM yy', { locale: localeId }),
+          revenue: transactions?.reduce((sum, t) => sum + Number(t.total_amount), 0) || 0,
+          transactions: transactions?.length || 0
+        });
+      }
+    } else if (filterType === 'monthly') {
+      const months = eachMonthOfInterval({
+        start: subMonths(new Date(), 11),
+        end: new Date()
+      });
+
+      for (const date of months) {
+        const start = startOfMonth(date).toISOString();
+        const end = endOfMonth(date).toISOString();
+
+        const { data: transactions } = await supabase
+          .from('transactions')
+          .select('total_amount')
+          .gte('created_at', start)
+          .lte('created_at', end)
+          .eq('payment_status', 'completed');
+
+        trendData.push({
+          date: format(date, 'yyyy-MM'),
+          label: format(date, 'MMM yy', { locale: localeId }),
+          revenue: transactions?.reduce((sum, t) => sum + Number(t.total_amount), 0) || 0,
+          transactions: transactions?.length || 0
+        });
+      }
+    } else {
+      const startDate = new Date(dateFrom);
+      const endDate = new Date(dateTo);
+      const days = eachDayOfInterval({ start: startDate, end: endDate });
+
+      for (const date of days) {
+        const start = startOfDay(date).toISOString();
+        const end = endOfDay(date).toISOString();
+
+        const { data: transactions } = await supabase
+          .from('transactions')
+          .select('total_amount')
+          .gte('created_at', start)
+          .lte('created_at', end)
+          .eq('payment_status', 'completed');
+
+        trendData.push({
+          date: format(date, 'yyyy-MM-dd'),
+          label: format(date, 'dd MMM', { locale: localeId }),
+          revenue: transactions?.reduce((sum, t) => sum + Number(t.total_amount), 0) || 0,
+          transactions: transactions?.length || 0
+        });
+      }
     }
 
-    map[key].revenue += Number(t.total_amount);
-    map[key].transactions += 1;
-  });
-
-  // 🔥 Isi tanggal yang kosong biar chart rapi
-  const result: TrendData[] = [];
-  if (mode === "day") {
-    const days = eachDayOfInterval({ start: startDate, end: endDate });
-    days.forEach((d) => {
-      const key = format(d, "yyyy-MM-dd");
-      result.push(
-        map[key] || {
-          date: key,
-          label: format(d, "dd MMM", { locale: localeId }),
-          revenue: 0,
-          transactions: 0,
-        },
-      );
-    });
-  } else {
-    const months = eachMonthOfInterval({ start: startDate, end: endDate });
-    months.forEach((m) => {
-      const key = format(m, "yyyy-MM");
-      result.push(
-        map[key] || {
-          date: key,
-          label: format(m, "MMM yy", { locale: localeId }),
-          revenue: 0,
-          transactions: 0,
-        },
-      );
-    });
-  }
-
-  setData(result);
-  setIsLoading(false);
-};
-
+    setData(trendData);
+    setIsLoading(false);
+  };
 
   const getTitle = () => {
     switch (filterType) {

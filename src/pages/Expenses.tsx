@@ -1,21 +1,10 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
-import { CurrencyInput } from "@/components/ui/currency-input";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -24,15 +13,26 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
-import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+import { Plus, Trash2, Receipt } from "lucide-react";
 import { format } from "date-fns";
 import { id } from "date-fns/locale";
-import { Plus, Receipt, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
+import { CurrencyInput } from "@/components/ui/currency-input";
 
 const CATEGORIES = [
   { value: "operasional", label: "Operasional" },
@@ -111,15 +111,14 @@ export default function Expenses() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!description.trim() || amount <= 0) {
-      toast.error("Deskripsi dan jumlah wajib diisi");
-      return;
-    }
+  if (!description.trim() || amount <= 0) {
+    toast.error("Deskripsi dan jumlah wajib diisi");
+    return;
+  }
     createMutation.mutate();
   };
 
-  const totalExpenses =
-    expenses?.reduce((sum, e) => sum + Number(e.amount), 0) || 0;
+  const totalExpenses = expenses?.reduce((sum, e) => sum + Number(e.amount), 0) || 0;
 
   return (
     <div className="space-y-6">

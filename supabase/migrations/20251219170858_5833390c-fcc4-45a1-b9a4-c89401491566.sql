@@ -30,8 +30,7 @@ CREATE TABLE public.barbers (
     commission_product DECIMAL(5,2) NOT NULL DEFAULT 10.00,
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-    deleted_at TIMESTAMP WITH TIME ZONE NULL DEFAULT NULL
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
 );
 
 -- Create items table (services and products)

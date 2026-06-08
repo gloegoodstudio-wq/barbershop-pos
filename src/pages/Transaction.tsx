@@ -24,7 +24,7 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 interface Item {
@@ -40,6 +40,8 @@ interface Barber {
   id: string;
   name: string;
   photo_url: string | null;
+  commission_service: number;
+  commission_product: number;
 }
 
 interface CartItem {
@@ -66,85 +68,18 @@ export default function Transaction() {
   >("none");
   const [discountValue, setDiscountValue] = useState<string>("");
 
-  // ─── Flag: barbers & items sudah di-fetch, tidak perlu fetch ulang ───
-  const barbersFetched = useRef(false);
-  const itemsFetched = useRef(false);
-
   useEffect(() => {
-    fetchInitialData();
+    fetchData();
   }, []);
 
-  // ─── Fetch penuh hanya sekali saat mount ────────────────────────────
-  const fetchInitialData = async () => {
-    const promises: Promise<void>[] = [];
+  const fetchData = async () => {
+    const [itemsRes, barbersRes] = await Promise.all([
+      supabase.from("items").select("*").eq("is_active", true),
+      supabase.from("barbers").select("*").eq("is_active", true),
+    ]);
 
-    if (!itemsFetched.current) {
-      promises.push(
-        supabase
-          .from("items")
-          .select("id,name,type,price,stock,image_url")
-          .eq("is_active", true)
-          .then(({ data }) => {
-            if (data) {
-              setItems(data);
-              itemsFetched.current = true;
-            }
-          }),
-      );
-    }
-
-    if (!barbersFetched.current) {
-      promises.push(
-        supabase
-          .from("barbers")
-          .select(
-            "id,name,is_active,photo_url,commission_service,commission_product",
-          )
-          .is("deleted_at", null)
-          .eq("is_active", true)
-          .then(({ data }) => {
-            if (data) {
-              setBarbers(data);
-              barbersFetched.current = true;
-            }
-          }),
-      );
-    }
-
-    await Promise.all(promises);
-  };
-
-  /**
-   * Setelah transaksi selesai: hanya refresh stock item yang ada di cart.
-   * Barbers tidak disentuh (tidak berubah saat transaksi).
-   * Jika cart kosong (tidak ada produk), tidak ada query ke DB.
-   */
-  const refreshStockForCartItems = async (completedCart: CartItem[]) => {
-    // Hanya produk yang punya stock — service tidak perlu refresh
-    const productIds = [
-      ...new Set(
-        completedCart
-          .filter((c) => c.item.type === "product")
-          .map((c) => c.item.id),
-      ),
-    ];
-
-    if (productIds.length === 0) return; // tidak ada produk → skip query
-
-    const { data } = await supabase
-      .from("items")
-      .select("id,stock")
-      .in("id", productIds);
-
-    if (!data) return;
-
-    // Update hanya field stock pada items yang relevan (surgical update)
-    setItems((prev) =>
-      prev.map((item) => {
-        const updated = data.find((d) => d.id === item.id);
-        return updated ? { ...item, stock: updated.stock } : item;
-      }),
-    );
+    if (itemsRes.data) setItems(itemsRes.data);
+    if (barbersRes.data) setBarbers(barbersRes.data);
   };
 
   const services = items.filter((i) => i.type === "service");
@@ -155,6 +90,7 @@ export default function Transaction() {
       setSelectedItem(item);
       setBarberModalOpen(true);
     } else {
+      // For products, add directly to cart
       addToCart(item);
     }
   };
@@ -170,33 +106,49 @@ export default function Transaction() {
   const addToCart = (item: Item, barber?: Barber) => {
     setCart((prev) => {
       const existingIndex = prev.findIndex(
-        (c) => c.item.id === item.id && c.barber?.id === barber?.id,
+        (c) => c.item.id === item.id && c.barber?.id === barber?.id
       );
+
       if (existingIndex >= 0) {
         const updated = [...prev];
         updated[existingIndex].quantity++;
         return updated;
       }
+
       return [...prev, { item, barber, quantity: 1 }];
     });
     toast.success(`${item.name} ditambahkan`);
   };
 
   const updateQuantity = (index: number, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item, i) =>
-          i === index ? { ...item, quantity: item.quantity + delta } : item,
-        )
-        .filter((item) => item.quantity > 0),
-    );
+    setCart((prev) => {
+      const updated = [...prev];
+      updated[index].quantity += delta;
+      if (updated[index].quantity <= 0) {
+        return updated.filter((_, i) => i !== index);
+      }
+      return updated;
+    });
   };
 
   const removeFromCart = (index: number) => {
     setCart((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const total = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
+  const subtotal = cart.reduce((sum, c) => sum + c.item.price * c.quantity, 0);
+
+  // Calculate discount
+  const calculateDiscount = () => {
+    if (discountType === "none" || !discountValue) return 0;
+    const value = Number(discountValue);
+    if (discountType === "percent") {
+      return Math.min((subtotal * value) / 100, subtotal);
+    }
+    return Math.min(value, subtotal);
+  };
+
+  const discountAmount = calculateDiscount();
+  const total = subtotal - discountAmount;
 
   const handleCheckout = async () => {
     if (cart.length === 0) {
@@ -206,10 +158,8 @@ export default function Transaction() {
 
     setIsSubmitting(true);
 
-    // Simpan snapshot cart sebelum di-clear untuk keperluan refresh stock
-    const cartSnapshot = [...cart];
-
     try {
+      // Create transaction
       const { data: transaction, error: txError } = await supabase
         .from("transactions")
         .insert({
@@ -217,19 +167,22 @@ export default function Transaction() {
           total_amount: total,
           payment_status: "completed",
           payment_method: paymentMethod,
-          discount_amount: 0,
-          discount_percent: 0,
+          discount_amount: discountAmount,
+          discount_percent:
+            discountType === "percent" ? Number(discountValue) : 0,
+          discount_type: discountType,
         })
         .select()
         .single();
 
       if (txError) throw txError;
 
-      const transactionItems = cartSnapshot.map((c) => {
+      // Create transaction items
+      const transactionItems = cart.map((c) => {
         const commissionRate =
           c.item.type === "service"
-            ? (c.barber as any)?.commission_service || 0
-            : (c.barber as any)?.commission_product || 0;
+            ? c.barber?.commission_service || 0
+            : c.barber?.commission_product || 0;
         const subtotal = c.item.price * c.quantity;
         const commissionAmount = (subtotal * commissionRate) / 100;
 
@@ -253,24 +206,26 @@ export default function Transaction() {
 
       if (itemsError) throw itemsError;
 
+      // Send email notification
       sendEmailNotification("transaction", {
         total,
         paymentMethod,
-        discount: 0,
+        discount: discountAmount,
         itemCount: cart.length,
       });
 
       toast.success(
-        `Transaksi berhasil! Total: ${formatCurrency(total)} (${paymentMethod.toUpperCase()})`,
+        `Transaksi berhasil! Total: ${formatCurrency(
+          total
+        )} (${paymentMethod.toUpperCase()})`
       );
-
       setCart([]);
       setPaymentMethod("cash");
       setCashReceived("");
+      setDiscountType("none");
       setDiscountValue("");
       setCheckoutModalOpen(false);
-
-      await refreshStockForCartItems(cartSnapshot);
+      fetchData(); // Refresh stock
     } catch (error: any) {
       toast.error(error.message || "Gagal menyimpan transaksi");
     } finally {
@@ -296,7 +251,9 @@ export default function Transaction() {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
+        {/* Items Grid */}
         <div className="lg:col-span-2 space-y-6">
+          {/* Layanan Section */}
           <div className="space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-2 bg-primary/10 rounded-lg">
@@ -309,10 +266,9 @@ export default function Transaction() {
                 </p>
               </div>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 md:grid-cols-5  gap-4">
               {services.map((item) => (
                 <Card
-                  onClick={() => handleItemClick(item)}
                   key={item.id}
                   className="overflow-hidden hover:shadow-lg transition-all hover:scale-[1.02]"
                 >
@@ -353,7 +309,7 @@ export default function Transaction() {
           </div>
 
           {/* Produk Section */}
-          <div className="space-y-4 border-t pt-4">
+          <div className="space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-2 bg-accent rounded-lg">
                 <Package className="h-5 w-5 text-accent-foreground" />
@@ -365,14 +321,13 @@ export default function Transaction() {
                 </p>
               </div>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 Analisis performa bisnis gap-4">
               {products.map((item) => (
                 <Card
                   key={item.id}
-                  onClick={() => handleItemClick(item)}
                   className={cn(
                     "overflow-hidden hover:shadow-lg transition-all hover:scale-[1.02]",
-                    (item.stock || 0) <= 0 && "opacity-50",
+                    (item.stock || 0) <= 0 && "opacity-50"
                   )}
                 >
                   <div className="aspect-square bg-muted flex items-center justify-center overflow-hidden relative">
@@ -391,8 +346,8 @@ export default function Transaction() {
                         (item.stock || 0) > 5
                           ? "bg-green-500 text-white"
                           : (item.stock || 0) > 0
-                            ? "bg-orange-500 text-white"
-                            : "bg-destructive text-destructive-foreground",
+                          ? "bg-orange-500 text-white"
+                          : "bg-destructive text-destructive-foreground"
                       )}
                     >
                       Stok: {item.stock || 0}
@@ -440,7 +395,7 @@ export default function Transaction() {
               </p>
             ) : (
               <>
-                <div className="space-y-4 max-h-[60vh] overflow-y-auto">
+                <div className="space-y-4 max-h-[400px] overflow-y-auto">
                   {cart.map((c, index) => (
                     <div
                       key={index}
@@ -495,6 +450,7 @@ export default function Transaction() {
                     </div>
                   ))}
                 </div>
+
                 <div className="border-t pt-4 space-y-3">
                   <div className="flex justify-between items-center">
                     <span className="font-medium">Total</span>
@@ -545,6 +501,7 @@ export default function Transaction() {
                 </CardContent>
               </Card>
             ))}
+
             {barbers.length === 0 && (
               <div className="col-span-full text-center py-8 text-muted-foreground">
                 Belum ada barber. Silakan tambah barber terlebih dahulu.
@@ -561,12 +518,13 @@ export default function Transaction() {
             <DialogTitle>Konfirmasi Pembayaran</DialogTitle>
           </DialogHeader>
           <div className="space-y-6 mt-4">
+            {/* Order Summary */}
             <div className="space-y-3 p-4 bg-muted/50 rounded-lg">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">
                   Subtotal ({cart.length} item)
                 </span>
-                <span>{formatCurrency(total)}</span>
+                <span>{formatCurrency(subtotal)}</span>
               </div>
               <div className="border-t pt-2">
                 <div className="text-sm text-muted-foreground">Total Bayar</div>
@@ -576,6 +534,7 @@ export default function Transaction() {
               </div>
             </div>
 
+            {/* Payment Method Selection */}
             <div className="space-y-3">
               <Label className="text-sm font-medium">Metode Pembayaran</Label>
               <RadioGroup
@@ -594,7 +553,7 @@ export default function Transaction() {
                   />
                   <Label
                     htmlFor="modal-cash"
-                    className="flex flex-col items-center h-24 justify-center rounded-lg border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-data-[state=checked]:bg-primary/10 cursor-pointer transition-colors"
+                    className="flex flex-col items-center justify-center rounded-lg border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-data-[state=checked]:bg-primary/10 cursor-pointer transition-colors"
                   >
                     <Banknote className="h-6 w-6 mb-2" />
                     <span className="text-sm font-medium">Cash</span>
@@ -608,7 +567,7 @@ export default function Transaction() {
                   />
                   <Label
                     htmlFor="modal-qris"
-                    className="flex flex-col h-24 items-center justify-center rounded-lg border-2 border-muted py-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-data-[state=checked]:bg-primary/10 cursor-pointer transition-colors"
+                    className="flex flex-col h-20 items-center justify-center rounded-lg border-2 border-muted  py-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-data-[state=checked]:bg-primary/10 cursor-pointer transition-colors"
                   >
                     <img
                       src={"/qris.png"}
@@ -626,7 +585,7 @@ export default function Transaction() {
                   />
                   <Label
                     htmlFor="modal-transfer"
-                    className="flex flex-col h-24 items-center justify-center rounded-lg border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-data-[state=checked]:bg-primary/10 cursor-pointer transition-colors"
+                    className="flex flex-col items-center justify-center rounded-lg border-2 border-muted bg-popover p-4 hover:bg-accent hover:text-accent-foreground peer-data-[state=checked]:border-primary peer-data-[state=checked]:bg-primary/10 cursor-pointer transition-colors"
                   >
                     <CreditCard className="h-6 w-6 mb-2" />
                     <span className="text-sm font-medium">Transfer</span>
@@ -635,8 +594,10 @@ export default function Transaction() {
               </RadioGroup>
             </div>
 
+            {/* Cash Payment - Amount Received & Change */}
             {paymentMethod === "cash" && (
               <div className="space-y-4 p-4 bg-muted/30 rounded-lg border">
+                {/* Quick Amount Buttons */}
                 <div className="space-y-2">
                   <Label className="text-sm font-medium">Pilih Nominal</Label>
                   <div className="grid grid-cols-3 gap-2">
@@ -661,7 +622,7 @@ export default function Transaction() {
                       className={cn(
                         "h-12 text-sm font-semibold",
                         Number(cashReceived) === total &&
-                          "border-primary bg-primary/10",
+                          "border-primary bg-primary/10"
                       )}
                       onClick={() => setCashReceived(total.toString())}
                     >
@@ -669,6 +630,8 @@ export default function Transaction() {
                     </Button>
                   </div>
                 </div>
+
+                {/* Free Text Input */}
                 <div className="space-y-2">
                   <Label
                     htmlFor="modal-cash-received"
@@ -685,13 +648,15 @@ export default function Transaction() {
                     className="text-xl font-bold h-14"
                   />
                 </div>
+
+                {/* Change Display */}
                 {cashReceived && Number(cashReceived) > 0 && (
                   <div
                     className={cn(
                       "flex justify-between items-center p-4 rounded-lg",
                       Number(cashReceived) >= total
                         ? "bg-green-100 dark:bg-green-900/30"
-                        : "bg-destructive/10",
+                        : "bg-destructive/10"
                     )}
                   >
                     <span className="font-medium">
@@ -704,7 +669,7 @@ export default function Transaction() {
                         "text-2xl font-bold",
                         Number(cashReceived) >= total
                           ? "text-green-600 dark:text-green-400"
-                          : "text-destructive",
+                          : "text-destructive"
                       )}
                     >
                       {formatCurrency(Math.abs(Number(cashReceived) - total))}
@@ -714,6 +679,7 @@ export default function Transaction() {
               </div>
             )}
 
+            {/* Action Buttons */}
             <div className="flex gap-3">
               <Button
                 variant="outline"

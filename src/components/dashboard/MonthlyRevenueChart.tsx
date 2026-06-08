@@ -21,56 +21,34 @@ export default function MonthlyRevenueChart() {
   }, []);
 
   const fetchMonthlyRevenue = async () => {
-    setIsLoading(true);
-
+    const monthlyData: MonthlyData[] = [];
     const now = new Date();
-    const startDate = startOfMonth(subMonths(now, 5));
-    const endDate = endOfMonth(now);
 
-    const { data: transactions } = await supabase
-      .from("transactions")
-      .select("created_at,total_amount")
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString())
-      .eq("payment_status", "completed");
-
-    // 🔥 grouping per bulan
-    const map: Record<string, MonthlyData> = {};
-
-    transactions?.forEach((t) => {
-      const date = new Date(t.created_at);
-      const key = format(date, "yyyy-MM");
-
-      if (!map[key]) {
-        map[key] = {
-          month: format(date, "MMMM yyyy", { locale: localeId }),
-          shortMonth: format(date, "MMM", { locale: localeId }),
-          revenue: 0,
-        };
-      }
-
-      map[key].revenue += Number(t.total_amount);
-    });
-
-    // 🔥 isi bulan kosong
-    const result: MonthlyData[] = [];
+    // Fetch last 6 months of data
     for (let i = 5; i >= 0; i--) {
       const monthDate = subMonths(now, i);
-      const key = format(monthDate, "yyyy-MM");
+      const start = format(startOfMonth(monthDate), 'yyyy-MM-dd') + 'T00:00:00';
+      const end = format(endOfMonth(monthDate), 'yyyy-MM-dd') + 'T23:59:59';
 
-      result.push(
-        map[key] || {
-          month: format(monthDate, "MMMM yyyy", { locale: localeId }),
-          shortMonth: format(monthDate, "MMM", { locale: localeId }),
-          revenue: 0,
-        },
-      );
+      const { data: transactions } = await supabase
+        .from('transactions')
+        .select('total_amount')
+        .gte('created_at', start)
+        .lte('created_at', end)
+        .eq('payment_status', 'completed');
+
+      const revenue = transactions?.reduce((sum, t) => sum + Number(t.total_amount), 0) || 0;
+
+      monthlyData.push({
+        month: format(monthDate, 'MMMM yyyy', { locale: localeId }),
+        shortMonth: format(monthDate, 'MMM', { locale: localeId }),
+        revenue,
+      });
     }
 
-    setData(result);
+    setData(monthlyData);
     setIsLoading(false);
   };
-  
 
   const formatCurrency = (value: number) => {
     if (value >= 1000000) {
