@@ -7,6 +7,7 @@ import ShopClosed from "@/pages/ShopClosed";
 import {
   Banknote,
   BarChart3,
+  Calendar,
   ChevronRight,
   Download,
   History,
@@ -18,6 +19,7 @@ import {
   Package,
   Receipt,
   Scissors,
+  Settings,
   ShoppingCart,
   User,
   Users,
@@ -37,6 +39,7 @@ const navSections = [
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/transaction", label: "Transaksi", icon: ShoppingCart },
+      { href: "/bookings", label: "Booking", icon: Calendar },
       { href: "/barbers", label: "Barber", icon: Users, ownerOnly: true },
       {
         href: "/items",
@@ -54,6 +57,7 @@ const navSections = [
     title: "Pengaturan",
     items: [
       { href: "/profile", label: "Profile", icon: User },
+      { href: "/settings", label: "Pengaturan WA", icon: Settings, ownerOnly: true },
       { href: "/email-settings", label: "Email", icon: Mail, ownerOnly: true },
       { href: "/transaction-history", label: "History", icon: History },
       { href: "/install", label: "Install App", icon: Download },

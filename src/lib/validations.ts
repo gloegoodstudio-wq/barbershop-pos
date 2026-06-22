@@ -1,12 +1,15 @@
 import { z } from 'zod';
 
-// Barber validation schema
 export const barberSchema = z.object({
   name: z.string().trim().min(1, 'Nama harus diisi').max(100, 'Nama maksimal 100 karakter'),
   photo_url: z.string().url('URL tidak valid').optional().or(z.literal('')),
   specialization: z.string().max(100, 'Spesialisasi maksimal 100 karakter').optional().or(z.literal('')),
   commission_service: z.number().min(0, 'Komisi minimal 0%').max(100, 'Komisi maksimal 100%'),
   commission_product: z.number().min(0, 'Komisi minimal 0%').max(100, 'Komisi maksimal 100%'),
+  open_time: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/, 'Format jam buka tidak valid').optional(),
+  close_time: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/, 'Format jam tutup tidak valid').optional(),
+  session_duration_minutes: z.number().min(15).max(240).optional(),
+  active_days: z.array(z.number().min(0).max(6)).optional(),
 });
 
 export type BarberFormData = z.infer<typeof barberSchema>;

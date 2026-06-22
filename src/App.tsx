@@ -18,6 +18,8 @@ import Expenses from "./pages/Expenses";
 import Withdrawals from "./pages/Withdrawals";
 import CashRegister from "./pages/CashRegister";
 import Profile from "./pages/Profile";
+import Bookings from "./pages/Bookings";
+import Settings from "./pages/Settings";
 import Install from "./pages/Install";
 import EmailSettings from "./pages/EmailSettings";
 import NotFound from "./pages/NotFound";
@@ -83,6 +85,16 @@ const App = () => (
               <Route path="/profile" element={
                 <ProtectedRoute>
                   <AppLayout><Profile /></AppLayout>
+                </ProtectedRoute>
+              } />
+              <Route path="/bookings" element={
+                <ProtectedRoute>
+                  <AppLayout><Bookings /></AppLayout>
+                </ProtectedRoute>
+              } />
+              <Route path="/settings" element={
+                <ProtectedRoute requireOwner>
+                  <AppLayout><Settings /></AppLayout>
                 </ProtectedRoute>
               } />
               <Route path="/email-settings" element={

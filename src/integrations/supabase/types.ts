@@ -54,35 +54,53 @@ export type Database = {
       }
       barbers: {
         Row: {
+          active_days: number[]
+          close_time: string
           commission_product: number
           commission_service: number
           created_at: string
+          deleted_at: string | null
           id: string
           is_active: boolean
           name: string
+          open_time: string
           photo_url: string | null
+          session_duration_minutes: number
+          sort_order: number
           specialization: string | null
           updated_at: string
         }
         Insert: {
+          active_days?: number[]
+          close_time?: string
           commission_product?: number
           commission_service?: number
           created_at?: string
+          deleted_at?: string | null
           id?: string
           is_active?: boolean
           name: string
+          open_time?: string
           photo_url?: string | null
+          session_duration_minutes?: number
+          sort_order?: number
           specialization?: string | null
           updated_at?: string
         }
         Update: {
+          active_days?: number[]
+          close_time?: string
           commission_product?: number
           commission_service?: number
           created_at?: string
+          deleted_at?: string | null
           id?: string
           is_active?: boolean
           name?: string
+          open_time?: string
           photo_url?: string | null
+          session_duration_minutes?: number
+          sort_order?: number
           specialization?: string | null
           updated_at?: string
         }
@@ -497,6 +515,112 @@ export type Database = {
         }
         Relationships: []
       }
+      app_settings: {
+        Row: {
+          key: string
+          updated_at: string
+          value: Json
+        }
+        Insert: {
+          key: string
+          updated_at?: string
+          value: Json
+        }
+        Update: {
+          key?: string
+          updated_at?: string
+          value?: Json
+        }
+        Relationships: []
+      }
+      bookings: {
+        Row: {
+          barber_id: string
+          booking_date: string
+          confirmation_token: string
+          created_at: string
+          customer_name: string
+          email: string | null
+          end_time: string
+          id: string
+          notes: string | null
+          phone: string
+          start_time: string
+          status: Database["public"]["Enums"]["booking_status"]
+          updated_at: string
+        }
+        Insert: {
+          barber_id: string
+          booking_date: string
+          confirmation_token?: string
+          created_at?: string
+          customer_name: string
+          email?: string | null
+          end_time: string
+          id?: string
+          notes?: string | null
+          phone: string
+          start_time: string
+          status?: Database["public"]["Enums"]["booking_status"]
+          updated_at?: string
+        }
+        Update: {
+          barber_id?: string
+          booking_date?: string
+          confirmation_token?: string
+          created_at?: string
+          customer_name?: string
+          email?: string | null
+          end_time?: string
+          id?: string
+          notes?: string | null
+          phone?: string
+          start_time?: string
+          status?: Database["public"]["Enums"]["booking_status"]
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bookings_barber_id_fkey"
+            columns: ["barber_id"]
+            isOneToOne: false
+            referencedRelation: "barbers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      disabled_slots: {
+        Row: {
+          barber_id: string
+          created_at: string
+          id: string
+          slot_date: string
+          start_time: string
+        }
+        Insert: {
+          barber_id: string
+          created_at?: string
+          id?: string
+          slot_date: string
+          start_time: string
+        }
+        Update: {
+          barber_id?: string
+          created_at?: string
+          id?: string
+          slot_date?: string
+          start_time?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "disabled_slots_barber_id_fkey"
+            columns: ["barber_id"]
+            isOneToOne: false
+            referencedRelation: "barbers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -513,6 +637,12 @@ export type Database = {
     }
     Enums: {
       app_role: "owner" | "kasir"
+      booking_status:
+        | "pending"
+        | "approved"
+        | "rejected"
+        | "cancelled"
+        | "confirmed"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -641,6 +771,13 @@ export const Constants = {
   public: {
     Enums: {
       app_role: ["owner", "kasir"],
+      booking_status: [
+        "pending",
+        "approved",
+        "rejected",
+        "cancelled",
+        "confirmed",
+      ],
     },
   },
 } as const
