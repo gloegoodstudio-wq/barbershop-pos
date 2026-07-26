@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
-import { Plus, Pencil, Trash2, Calendar, Search, Check, X, Clock, MessageSquare, Copy, Link as LinkIcon } from 'lucide-react';
+import { Plus, Pencil, Trash2, Calendar, Search, Check, X, Clock, MessageSquare, Copy, Link as LinkIcon, Eye } from 'lucide-react';
 import { format } from 'date-fns';
 import { id as localeId } from 'date-fns/locale';
 import { generateSlots, timeToMinutes, minutesToTime, DAY_NAMES_ID } from '@/lib/slots';
@@ -56,6 +56,7 @@ export default function Bookings() {
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
+  const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // WhatsApp manual modal states
@@ -84,11 +85,16 @@ export default function Bookings() {
     customerName: '',
     phone: '',
     email: '',
-    notes: ''
+    notes: '',
+    status: 'pending' as Booking['status']
   });
 
   useEffect(() => {
-    fetchData();
+    const init = async () => {
+      const isAutoRejectActive = await fetchSettings();
+      await fetchBookings(isAutoRejectActive);
+    };
+    init();
     fetchBarbers();
   }, []);
 
@@ -113,10 +119,8 @@ export default function Bookings() {
     return !pattern.test(trimmed);
   };
 
-  const fetchData = async () => {
-    setIsLoading(true);
+  const fetchSettings = async () => {
     try {
-      // Fetch settings first
       const { data: settingsData } = await supabase.from('app_settings').select('*');
       const settingsMap: Record<string, any> = {};
       (settingsData || []).forEach(item => {
@@ -125,82 +129,57 @@ export default function Bookings() {
       const isAutoRejectActive = settingsMap.whatsapp_auto_reject === true || settingsMap.whatsapp_auto_reject === 'true';
       setWhatsappEnabled(settingsMap.whatsapp_enabled === true || settingsMap.whatsapp_enabled === 'true');
       setWhatsappAutoReject(isAutoRejectActive);
+      return isAutoRejectActive;
+    } catch (err) {
+      console.error('Error fetching settings:', err);
+      return whatsappAutoReject;
+    }
+  };
 
-      // Fetch bookings
+  const fetchBookings = async (isAutoRejectActive = whatsappAutoReject) => {
+    setIsLoading(true);
+    try {
       const { data: bookingsData, error: bookingsError } = await supabase
         .from('bookings')
         .select(`
           *,
           barbers:barber_id (id, name)
         `)
-        .order('booking_date', { ascending: false })
-        .order('start_time', { ascending: true });
+        .order('created_at', { ascending: false });
 
       if (bookingsError) throw bookingsError;
 
       if (bookingsData) {
-        // Auto-reject check if enabled
         if (isAutoRejectActive) {
           const pendingBookings = (bookingsData as any[]).filter(b => b.status === 'pending');
           const suspicious = pendingBookings.filter(b => isSuspiciousPhoneNumber(b.phone));
           
           if (suspicious.length > 0) {
-            for (const booking of suspicious) {
-              await supabase
-                .from('bookings')
-                .update({ status: 'rejected' })
-                .eq('id', booking.id);
+            const idsToReject = suspicious.map(b => b.id);
+            await supabase
+              .from('bookings')
+              .update({ status: 'rejected' })
+              .in('id', idsToReject);
+
+            suspicious.forEach(booking => {
               toast.warning(`Booking ${booking.customer_name} ditolak otomatis (nomor mencurigakan: ${booking.phone})`, {
                 duration: 6000
               });
-            }
-            // Re-fetch since database was updated
-            fetchBookingsOnly(isAutoRejectActive);
+            });
+
+            const updatedBookings = (bookingsData as any[]).map(b => 
+              idsToReject.includes(b.id) ? { ...b, status: 'rejected' } : b
+            );
+            setBookings(updatedBookings);
             return;
           }
         }
         setBookings(bookingsData as any[]);
       }
     } catch (err: any) {
-      toast.error('Gagal memuat data: ' + err.message);
+      toast.error('Gagal memuat data booking: ' + err.message);
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const fetchBookingsOnly = async (isAutoRejectActive: boolean) => {
-    try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select(`
-          *,
-          barbers:barber_id (id, name)
-        `)
-        .order('booking_date', { ascending: false })
-        .order('start_time', { ascending: true });
-
-      if (error) throw error;
-      if (data) {
-        if (isAutoRejectActive) {
-          const pendingBookings = (data as any[]).filter(b => b.status === 'pending');
-          const suspicious = pendingBookings.filter(b => isSuspiciousPhoneNumber(b.phone));
-          
-          if (suspicious.length > 0) {
-            for (const booking of suspicious) {
-              await supabase
-                .from('bookings')
-                .update({ status: 'rejected' })
-                .eq('id', booking.id);
-              toast.warning(`Booking ${booking.customer_name} ditolak otomatis (nomor mencurigakan: ${booking.phone})`);
-            }
-            fetchBookingsOnly(isAutoRejectActive);
-            return;
-          }
-        }
-        setBookings(data as any[]);
-      }
-    } catch (err: any) {
-      console.error(err);
     }
   };
 
@@ -344,7 +323,7 @@ export default function Bookings() {
         email: '',
         notes: ''
       });
-      fetchData();
+      fetchBookings();
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -358,7 +337,8 @@ export default function Bookings() {
       customerName: booking.customer_name,
       phone: booking.phone,
       email: booking.email || '',
-      notes: booking.notes || ''
+      notes: booking.notes || '',
+      status: booking.status
     });
     setEditDialogOpen(true);
   };
@@ -379,7 +359,8 @@ export default function Bookings() {
           customer_name: editFormData.customerName,
           phone: editFormData.phone,
           email: editFormData.email || null,
-          notes: editFormData.notes || null
+          notes: editFormData.notes || null,
+          status: editFormData.status
         })
         .eq('id', editingBooking.id);
 
@@ -387,7 +368,7 @@ export default function Bookings() {
       toast.success('Booking berhasil diperbarui');
       setEditDialogOpen(false);
       setEditingBooking(null);
-      fetchData();
+      fetchBookings();
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -442,7 +423,7 @@ Terima kasih!`;
       };
       
       toast.success(`Booking berhasil ${statusLabels[status]}`);
-      fetchData();
+      fetchBookings();
     } catch (err: any) {
       toast.error('Gagal memperbarui status: ' + err.message);
     }
@@ -459,7 +440,7 @@ Terima kasih!`;
 
       if (error) throw error;
       toast.success('Booking berhasil dihapus');
-      fetchData();
+      fetchBookings();
     } catch (err: any) {
       toast.error(err.message);
     }
@@ -483,7 +464,10 @@ Terima kasih!`;
     );
   };
 
-  const filteredBookings = bookings.filter(b => {
+  const activeBookings = bookings.filter(b => b.status !== 'rejected');
+  const rejectedBookings = bookings.filter(b => b.status === 'rejected');
+
+  const filteredBookings = activeBookings.filter(b => {
     const matchesSearch = b.customer_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       b.phone.includes(searchQuery) ||
       (b.barbers?.name || '').toLowerCase().includes(searchQuery.toLowerCase());
@@ -491,6 +475,12 @@ Terima kasih!`;
     const matchesStatus = statusFilter === 'all' || b.status === statusFilter;
     
     return matchesSearch && matchesStatus;
+  });
+
+  const filteredRejectedBookings = rejectedBookings.filter(b => {
+    return b.customer_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      b.phone.includes(searchQuery) ||
+      (b.barbers?.name || '').toLowerCase().includes(searchQuery.toLowerCase());
   });
 
   return (
@@ -519,7 +509,7 @@ Terima kasih!`;
               />
             </div>
             <div className="flex flex-wrap gap-2">
-              {['all', 'pending', 'approved', 'confirmed', 'rejected', 'cancelled'].map(status => {
+              {['all', 'pending', 'approved', 'confirmed', 'cancelled'].map(status => {
                 const isActive = statusFilter === status;
                 const label = status === 'all' ? 'Semua' : status.toUpperCase();
                 return (
@@ -594,25 +584,31 @@ Terima kasih!`;
                           {b.status === 'pending' && (
                             <>
                               <Button
-                                size="icon"
-                                variant="ghost"
-                                className="h-8 w-8 text-green-600 hover:text-green-700 hover:bg-green-500/10"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs text-green-600 border-green-200 hover:bg-green-500/10 flex items-center gap-1.5"
                                 onClick={() => handleApproveClick(b)}
-                                title={whatsappEnabled ? "Kirim WA Konfirmasi" : "Approve Booking"}
                               >
                                 {whatsappEnabled ? (
-                                  <MessageSquare className="h-4 w-4" />
+                                  <>
+                                    <MessageSquare className="h-3.5 w-3.5" />
+                                    Kirim WA
+                                  </>
                                 ) : (
-                                  <Check className="h-4 w-4" />
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    Setuju
+                                  </>
                                 )}
                               </Button>
                               <Button
-                                size="icon"
-                                variant="ghost"
-                                className="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-500/10"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs text-red-600 border-red-200 hover:bg-red-500/10 flex items-center gap-1"
                                 onClick={() => handleUpdateStatus(b.id, 'rejected')}
                               >
-                                <X className="h-4 w-4" />
+                                <X className="h-3.5 w-3.5" />
+                                Tolak
                               </Button>
                             </>
                           )}
@@ -626,6 +622,111 @@ Terima kasih!`;
                               Batal
                             </Button>
                           )}
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
+                            onClick={() => setDetailBooking(b)}
+                            title="Lihat Detail"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                          <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground" onClick={() => handleOpenEdit(b)}>
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive" onClick={() => handleDeleteBooking(b.id)}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Tabel Booking Ditolak */}
+      <Card className="border-border bg-card/40 backdrop-blur-sm border-destructive/20 mt-6">
+        <CardHeader className="pb-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="text-lg font-bold text-foreground flex items-center gap-2">
+                <X className="h-5 w-5 text-red-500" />
+                Booking Ditolak / Dibatalkan Sistem
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-1">Daftar booking yang ditolak secara otomatis atau manual</p>
+            </div>
+            <span className="text-xs bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 px-2.5 py-0.5 rounded-full font-semibold">
+              {filteredRejectedBookings.length} Booking
+            </span>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <Table>
+              <TableHeader className="bg-muted/50">
+                <TableRow>
+                  <TableHead className="font-semibold text-foreground">Pelanggan</TableHead>
+                  <TableHead className="font-semibold text-foreground">Barber</TableHead>
+                  <TableHead className="font-semibold text-foreground">Tanggal</TableHead>
+                  <TableHead className="font-semibold text-foreground">Jam</TableHead>
+                  <TableHead className="font-semibold text-foreground">Status</TableHead>
+                  <TableHead className="font-semibold text-foreground">Catatan</TableHead>
+                  <TableHead className="text-right font-semibold text-foreground">Aksi</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredRejectedBookings.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                      <X className="h-8 w-8 text-muted-foreground/30 mx-auto mb-2" />
+                      Tidak ada booking ditolak
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredRejectedBookings.map((b) => (
+                    <TableRow key={b.id} className="hover:bg-muted/10 transition-colors opacity-80 hover:opacity-100">
+                      <TableCell className="font-medium py-3">
+                        <div>
+                          <p className="font-semibold text-foreground">{b.customer_name}</p>
+                          <p className="text-xs text-muted-foreground">{b.phone}</p>
+                          {b.email && <p className="text-xs text-muted-foreground/80">{b.email}</p>}
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-medium text-foreground/90">{b.barbers?.name || '-'}</TableCell>
+                      <TableCell className="text-foreground/90">
+                        {format(new Date(b.booking_date + 'T00:00:00'), 'dd MMMM yyyy', { locale: localeId })}
+                      </TableCell>
+                      <TableCell className="text-foreground/90 font-medium">
+                        {b.start_time.slice(0, 5)} - {b.end_time.slice(0, 5)}
+                      </TableCell>
+                      <TableCell>{getStatusBadge(b.status)}</TableCell>
+                      <TableCell className="max-w-[200px] truncate text-xs text-muted-foreground italic">
+                        {b.notes ? `"${b.notes}"` : '-'}
+                      </TableCell>
+                      <TableCell className="text-right py-3">
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-green-600 hover:text-green-700 hover:bg-green-500/10"
+                            onClick={() => handleUpdateStatus(b.id, 'pending')}
+                            title="Pulihkan Booking (Set Pending)"
+                          >
+                            <Clock className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10"
+                            onClick={() => setDetailBooking(b)}
+                            title="Lihat Detail"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
                           <Button size="icon" variant="ghost" className="h-8 w-8 text-muted-foreground" onClick={() => handleOpenEdit(b)}>
                             <Pencil className="h-4 w-4" />
                           </Button>
@@ -827,6 +928,25 @@ Terima kasih!`;
               />
             </div>
 
+            <div className="space-y-1.5">
+              <Label htmlFor="editStatus">Status Booking</Label>
+              <Select
+                value={editFormData.status}
+                onValueChange={(val) => setEditFormData(prev => ({ ...prev, status: val as Booking['status'] }))}
+              >
+                <SelectTrigger className="bg-background border-muted">
+                  <SelectValue placeholder="Pilih status..." />
+                </SelectTrigger>
+                <SelectContent className="bg-card border-border">
+                  <SelectItem value="pending" className="hover:bg-muted focus:bg-muted">PENDING</SelectItem>
+                  <SelectItem value="approved" className="hover:bg-muted focus:bg-muted">APPROVED</SelectItem>
+                  <SelectItem value="confirmed" className="hover:bg-muted focus:bg-muted">CONFIRMED</SelectItem>
+                  <SelectItem value="rejected" className="hover:bg-muted focus:bg-muted">REJECTED</SelectItem>
+                  <SelectItem value="cancelled" className="hover:bg-muted focus:bg-muted">CANCELLED</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             <DialogFooter className="pt-2 gap-2">
               <Button type="button" variant="outline" onClick={() => setEditDialogOpen(false)} className="border-muted hover:bg-muted">
                 Batal
@@ -836,6 +956,65 @@ Terima kasih!`;
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Detail Booking Dialog */}
+      <Dialog open={!!detailBooking} onOpenChange={(open) => !open && setDetailBooking(null)}>
+        <DialogContent className="max-w-md bg-card border-border">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-foreground flex items-center gap-2">
+              <Calendar className="h-5 w-5 text-amber-500" />
+              Detail Booking
+            </DialogTitle>
+          </DialogHeader>
+          {detailBooking && (
+            <div className="space-y-4 pt-2">
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">Pelanggan</span>
+                <span className="col-span-2 text-foreground font-semibold">{detailBooking.customer_name}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">No. Telepon</span>
+                <span className="col-span-2 text-foreground font-mono">{detailBooking.phone}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">Email</span>
+                <span className="col-span-2 text-foreground">{detailBooking.email || '-'}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">Barber</span>
+                <span className="col-span-2 text-foreground font-semibold">{detailBooking.barbers?.name || '-'}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">Tanggal</span>
+                <span className="col-span-2 text-foreground">
+                  {format(new Date(detailBooking.booking_date + 'T00:00:00'), 'dd MMMM yyyy', { locale: localeId })}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">Waktu / Jam</span>
+                <span className="col-span-2 text-foreground font-medium">
+                  {detailBooking.start_time.slice(0, 5)} - {detailBooking.end_time.slice(0, 5)}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 py-1.5 border-b border-border/50 text-sm">
+                <span className="text-muted-foreground font-medium">Status</span>
+                <span className="col-span-2">{getStatusBadge(detailBooking.status)}</span>
+              </div>
+              <div className="space-y-1.5 pt-2">
+                <span className="text-muted-foreground text-sm font-medium">Catatan Lengkap</span>
+                <div className="p-3 bg-muted/60 border border-border rounded-lg text-sm text-foreground italic whitespace-pre-wrap min-h-[60px] max-h-40 overflow-y-auto">
+                  {detailBooking.notes ? detailBooking.notes : 'Tidak ada catatan'}
+                </div>
+              </div>
+              <DialogFooter className="pt-2">
+                <Button onClick={() => setDetailBooking(null)} className="w-full bg-amber-500 hover:bg-amber-600 text-white font-semibold shadow-sm">
+                  Tutup
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
